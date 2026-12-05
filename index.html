@@ -190,7 +190,7 @@ function jdate(iso, onchange, maxIso) {
     if (cur.d > days) cur.d = days;
     const dSel = h("select", { "aria-label": "روز", on: { change: () => { cur.d = Number(dSel.value); commit(); } } }, Array.from({ length: days }, (_, i) => opt(i + 1, fa(i + 1), cur.d === i + 1)));
     const mSel = h("select", { "aria-label": "ماه", on: { change: () => { cur.m = Number(mSel.value); commit(); } } }, JMONTHS.map((n, i) => opt(i + 1, n, cur.m === i + 1)));
-    const ySel = h("select", { "aria-label": "سال", on: { change: () => { cur.y = Number(ySel.value); commit(); } } }, Array.from({ length: 8 }, (_, i) => maxJ.y - i).map((y) => opt(y, String(y).replace(/\d/g, (c) => "۰۱۲۳۴۵۶۷۸۹"[c]), cur.y === y)));
+    const ySel = h("select", { "aria-label": "سال", on: { change: () => { cur.y = Number(ySel.value); commit(); } } }, Array.from({ length: 101 }, (_, i) => 1400 + i).map((y) => opt(y, String(y).replace(/\d/g, (c) => "۰۱۲۳۴۵۶۷۸۹"[c]), cur.y === y)));
     el.replaceChildren(dSel, mSel, ySel);
   };
   const commit = () => {
