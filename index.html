@@ -93,6 +93,9 @@ main{flex:1;min-width:0;padding:1.25rem;max-width:1100px;width:100%;margin-inlin
 .tabs{display:flex;gap:.25rem;background:var(--surface2);padding:.25rem;border-radius:10px;margin:1rem 0}
 .tabs button{flex:1;border:0;background:transparent;padding:.5rem;border-radius:8px;cursor:pointer}
 .tabs button[aria-selected=true]{background:var(--surface);font-weight:700;color:var(--accent);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.jdate{display:flex;gap:.35rem}
+.jdate select{width:auto;flex:1 1 0;min-width:0;padding-inline:.4rem}
+.jdate select:nth-child(2){flex:1.6 1 0}
 .codeinput{font-family:ui-monospace,Consolas,monospace;direction:ltr;text-align:center;letter-spacing:.05em}
 .ltr{direction:ltr;text-align:left}
 
@@ -151,6 +154,54 @@ const fa = (n) => nf.format(n);
 const jalali = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("fa-IR-u-ca-persian", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const collator = new Intl.Collator("fa", { numeric: true });
+
+/* ---- Jalali (Persian) calendar helpers, based on the browser's own Intl calendar ---- */
+const JMONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
+const jFmt = new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn", { timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric" });
+function isoToDate(iso) { const [y, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); }
+function dateToIso(dt) { return dt.toISOString().slice(0, 10); }
+function toJ(dt) {
+  const o = {}; for (const p of jFmt.formatToParts(dt)) if (p.type === "year" || p.type === "month" || p.type === "day") o[p.type] = parseInt(p.value, 10);
+  return { y: o.year, m: o.month, d: o.day };
+}
+const jOrd = (j) => (j.y * 12 + j.m) * 40 + j.d;
+function toG(jy, jm, jd) {
+  const dt = new Date(Date.UTC(jy + 621, 2, 21, 12)); dt.setUTCDate(dt.getUTCDate() + Math.round((jm - 1) * 30.5) + jd - 1);
+  const target = jOrd({ y: jy, m: jm, d: jd });
+  for (let i = 0; i < 60; i++) {
+    const cur = jOrd(toJ(dt));
+    if (cur === target) return dt;
+    dt.setUTCDate(dt.getUTCDate() + (cur < target ? 1 : -1));
+  }
+  return dt;
+}
+function jDaysIn(jy, jm) {
+  if (jm <= 6) return 31; if (jm <= 11) return 30;
+  const j = toJ(toG(jy, 12, 30)); return j.y === jy && j.m === 12 && j.d === 30 ? 30 : 29;
+}
+/* A Jalali date picker (day / month / year selects). `.value` is the ISO (Gregorian) date string. */
+function jdate(iso, onchange, maxIso) {
+  const maxD = maxIso || todayISO();
+  let cur = toJ(isoToDate(iso));
+  const maxJ = toJ(isoToDate(maxD));
+  const el = h("div", { class: "jdate", role: "group" });
+  const build = () => {
+    const days = jDaysIn(cur.y, cur.m);
+    if (cur.d > days) cur.d = days;
+    const dSel = h("select", { "aria-label": "روز", on: { change: () => { cur.d = Number(dSel.value); commit(); } } }, Array.from({ length: days }, (_, i) => opt(i + 1, fa(i + 1), cur.d === i + 1)));
+    const mSel = h("select", { "aria-label": "ماه", on: { change: () => { cur.m = Number(mSel.value); commit(); } } }, JMONTHS.map((n, i) => opt(i + 1, n, cur.m === i + 1)));
+    const ySel = h("select", { "aria-label": "سال", on: { change: () => { cur.y = Number(ySel.value); commit(); } } }, Array.from({ length: 8 }, (_, i) => maxJ.y - i).map((y) => opt(y, String(y).replace(/\d/g, (c) => "۰۱۲۳۴۵۶۷۸۹"[c]), cur.y === y)));
+    el.replaceChildren(dSel, mSel, ySel);
+  };
+  const commit = () => {
+    let g = dateToIso(toG(cur.y, cur.m, Math.min(cur.d, jDaysIn(cur.y, cur.m))));
+    if (g > maxD) { g = maxD; cur = { ...maxJ }; }
+    cur = toJ(isoToDate(g)); build(); onchange && onchange(g);
+  };
+  Object.defineProperty(el, "value", { get: () => dateToIso(toG(cur.y, cur.m, Math.min(cur.d, jDaysIn(cur.y, cur.m)))) });
+  build();
+  return el;
+}
 
 function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -619,8 +670,7 @@ VIEWS.attendance = async () => {
       sb.from("attendance").select("student_id,status").eq("class_id", cid).eq("attendance_date", date).eq("teacher_id", S.me.id).then(must)]);
     students.sort((a, b) => collator.compare(a.full_name, b.full_name));
     const cur = Object.fromEntries(recs.map((r) => [r.student_id, r.status]));
-    const dt = h("input", { type: "date", class: "ltr", value: date, max: todayISO() });
-    dt.addEventListener("change", () => { if (dt.value) { date = dt.value; S.atDate = date; draw(); } });
+    const dt = jdate(date, (v) => { date = v; S.atDate = v; draw(); }, todayISO());
     const form = h("form", { class: "stack" });
     const summary = h("div", { class: "muted" });
     const upd = () => {
@@ -671,7 +721,7 @@ VIEWS.reports = async () => {
     const agg = Object.fromEntries(students.map((s) => [s.id, { present: 0, absent: 0, late: 0, excused: 0 }]));
     recs.forEach((r) => { if (agg[r.student_id]) agg[r.student_id][r.status]++; });
     const total = (a) => a.present + a.absent + a.late + a.excused;
-    const f = h("input", { type: "date", class: "ltr", value: from }), t = h("input", { type: "date", class: "ltr", value: to });
+    const f = jdate(from, null, todayISO()), t = jdate(to, null, todayISO());
     const apply = () => { if (f.value && t.value && f.value <= t.value) { from = f.value; to = t.value; draw(); } else toast("بازه تاریخ معتبر نیست.", true); };
     const csv = () => {
       const lines = [["نام", "حاضر", "غایب", "تأخیر", "موجه", "درصد غیبت"].join(",")].concat(students.map((s) => {
